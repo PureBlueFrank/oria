@@ -1,9 +1,10 @@
 """Nightly target and hard-budget preflight contracts."""
 
-from datetime import datetime
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 
 from oria.eval import (
     NightlyBudget,
@@ -12,6 +13,7 @@ from oria.eval import (
     NightlyConfigError,
     NightlyProviderResponse,
     NightlyRequest,
+    PricingSnapshot,
     TokenPrices,
     load_nightly_config,
     preflight_nightly_target,
@@ -25,13 +27,21 @@ _CONFIG = _ROOT / "eval" / "config" / "nightly.yaml"
 _PRICING = _ROOT / "eval" / "config" / "pricing"
 
 
+def _active_snapshot() -> PricingSnapshot:
+    target = next(
+        item for item in load_nightly_config(_CONFIG).targets if item.target_id == "deepseek"
+    )
+    path = _PRICING / f"{target.pricing_snapshot_id}.yaml"
+    return PricingSnapshot.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
 def test_missing_credential_blocks_before_any_request() -> None:
     result = preflight_nightly_target(
         config_path=_CONFIG,
         pricing_dir=_PRICING,
         target_id="deepseek",
         environ={},
-        now=datetime.fromisoformat("2026-11-18T12:00:00+08:00"),
+        now=_active_snapshot().verified_at,
         known_targets=frozenset({"deepseek"}),
     )
 
@@ -46,7 +56,7 @@ def test_unknown_target_blocks_before_configured_target_lookup() -> None:
         pricing_dir=_PRICING,
         target_id="unknown",
         environ={"DEEPSEEK_API_KEY": "test-only"},
-        now=datetime.fromisoformat("2026-11-18T12:00:00+08:00"),
+        now=_active_snapshot().verified_at,
         known_targets=frozenset({"deepseek"}),
     )
 
@@ -61,7 +71,7 @@ def test_expired_pricing_blocks_before_dataset_or_provider_setup() -> None:
         pricing_dir=_PRICING,
         target_id="deepseek",
         environ={"DEEPSEEK_API_KEY": "test-only"},
-        now=datetime.fromisoformat("2026-11-26T00:00:00+08:00"),
+        now=_active_snapshot().valid_until + timedelta(seconds=1),
         known_targets=frozenset({"deepseek"}),
     )
 
@@ -87,7 +97,7 @@ def test_reviewed_dataset_is_ready_when_key_and_price_are_valid() -> None:
         pricing_dir=_PRICING,
         target_id="deepseek",
         environ={"DEEPSEEK_API_KEY": "test-only"},
-        now=datetime.fromisoformat("2026-11-18T12:00:00+08:00"),
+        now=_active_snapshot().verified_at,
         known_targets=frozenset({"deepseek"}),
     )
 
@@ -110,7 +120,7 @@ def test_pending_dataset_blocks_even_when_key_and_price_are_valid(
         pricing_dir=_PRICING,
         target_id="deepseek",
         environ={"DEEPSEEK_API_KEY": "test-only"},
-        now=datetime.fromisoformat("2026-11-18T12:00:00+08:00"),
+        now=_active_snapshot().verified_at,
         known_targets=frozenset({"deepseek"}),
     )
 
